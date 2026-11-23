@@ -6,3 +6,6 @@ manifest.json
 
 # Local listing preview mockup (not part of the build)
 preview/
+
+# Local-only durum kaydı (internal — public GitHub'a gitmez)
+STATUS.md
