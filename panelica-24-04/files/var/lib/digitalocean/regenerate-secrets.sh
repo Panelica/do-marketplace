@@ -62,6 +62,96 @@ conf_set() {  # conf_set <section> <key> <value>
     rm -f "$tmp"
 }
 
+# --- 0. Per-Droplet TLS private keys --------------------------------------
+# WHY THIS IS FIRST: the build DELETES every self-signed key pair before the
+# snapshot is taken, so this is the only thing that creates them. nginx-panel
+# refuses to start without its certificate and Postfix/Dovecot would come up
+# without TLS, so this runs before the MySQL wait below — a failure further
+# down must never leave the machine without certificates.
+#
+# WHY THE BUILD DELETES THEM: install.sh mints these five pairs at install
+# time, so an image built from an install carries them and EVERY machine
+# cloned from that image holds the SAME private keys. DigitalOcean rejected
+# image 258486527 for exactly this (16 Dec 2026): "the same private keys are
+# present in every Droplet", and the 8443 certificate still named the build
+# server's IP. Passwords were already rotated below; keys were not.
+#
+# The names come from THIS Droplet: the hostname it booted with and its public
+# IPv4 from the metadata service, so the certificate finally matches the
+# address the operator types. Same 10-year validity and same subject as
+# install.sh, plus subjectAltName (install.sh mints none, so browsers that
+# ignore CN saw no name at all).
+#
+# Idempotent: a pair that already exists is left alone, so re-running this
+# script never invalidates a certificate an operator has since replaced.
+mint_pair() {  # mint_pair <cert> <key> <CN> [extra SAN entries...]
+    local cert="$1" key="$2" cn="$3"; shift 3
+    if [ -s "$cert" ] && [ -s "$key" ]; then
+        echo "SKIP  $(basename "$cert") already present"
+        return 0
+    fi
+    mkdir -p "$(dirname "$cert")" "$(dirname "$key")"
+    local san="DNS:${cn}"
+    local extra
+    for extra in "$@"; do
+        [ -n "$extra" ] && san="${san},${extra}"
+    done
+    if openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
+         -keyout "$key" -out "$cert" \
+         -subj "/C=TR/ST=Istanbul/L=Istanbul/O=Panelica/CN=${cn}" \
+         -addext "subjectAltName=${san}" 2>/dev/null; then
+        chmod 600 "$key"; chmod 644 "$cert"
+        echo "OK    minted $(basename "$cert") CN=${cn}"
+    else
+        echo "ERROR could not mint $(basename "$cert") — service may not start"
+    fi
+}
+
+TLS_HOST=$(hostname -f 2>/dev/null || hostname)
+[ -z "$TLS_HOST" ] && TLS_HOST="localhost"
+TLS_IP=$(curl -s --max-time 10 http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address 2>/dev/null)
+echo "$TLS_IP" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' || TLS_IP=""
+TLS_IP_SAN=""
+[ -n "$TLS_IP" ] && TLS_IP_SAN="IP:${TLS_IP}"
+
+mint_pair "${INSTALL_DIR}/etc/ssl/panel/panel.crt"       "${INSTALL_DIR}/etc/ssl/panel/panel.key"       "$TLS_HOST"       "DNS:localhost" "IP:127.0.0.1" "$TLS_IP_SAN"
+mint_pair "${INSTALL_DIR}/var/ssl/backend.crt"           "${INSTALL_DIR}/var/ssl/backend.key"           "localhost"       "IP:127.0.0.1"
+mint_pair "${INSTALL_DIR}/etc/ssl/mail.crt"              "${INSTALL_DIR}/etc/ssl/mail.key"              "mail.${TLS_HOST}" "DNS:${TLS_HOST}"
+mint_pair "${INSTALL_DIR}/etc/ssl/default/default.crt"   "${INSTALL_DIR}/etc/ssl/default/default.key"   "panelica-default-server"
+
+# --- 0.5 Setup Wizard claim token -----------------------------------------
+# The snapshot ships with the wizard still pending (setup_completed false) and
+# the wizard endpoints carry no auth — there is no account yet to authenticate
+# against. On a Marketplace Droplet that means a public 8443 where the FIRST
+# VISITOR can set the root password and take the server. DigitalOcean's review
+# of image 258486527 asked for a one-time token shown in the login message.
+#
+# A random token per Droplet is written here; the backend's SetupClaimGuard
+# refuses every mutating /setup call from a non-loopback client that does not
+# present it, and the login banner (99-one-click) prints the claim URL. The
+# wizard deletes the file when setup completes, so it cannot be replayed.
+# A machine without this file is unaffected, which is why an ordinary
+# install.sh server keeps its current behaviour.
+CLAIM_FILE="${INSTALL_DIR}/var/.setup-claim-token"
+if [ ! -s "$CLAIM_FILE" ]; then
+    CLAIM=$(gen 32 24)
+    if [ -n "$CLAIM" ]; then
+        mkdir -p "$(dirname "$CLAIM_FILE")"
+        printf '%s' "$CLAIM" > "$CLAIM_FILE"
+        chmod 600 "$CLAIM_FILE"
+        echo "OK    setup claim token generated (printed by the login banner)"
+    else
+        echo "ERROR could not generate a setup claim token — wizard left unprotected"
+    fi
+    CLAIM=""
+else
+    echo "SKIP  setup claim token already present"
+fi
+
+# etc/ssl/panelica.{crt,key} is deliberately NOT minted: nothing in the tree
+# loads it (grepped — no postfix, dovecot, nginx or Go reference), so it was
+# dead key material. install.sh stopped creating it on 17 Dec 2026.
+
 # Wait until the MySQL socket actually exists (After= only orders unit start,
 # not readiness).
 for i in $(seq 1 30); do

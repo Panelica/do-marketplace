@@ -10,6 +10,12 @@ Wants=panelica-mysql.service panelica-redis.service
 # fresh once rotation completes. This unit must NOT restart these itself —
 # doing so deadlocks (see regenerate-secrets.sh).
 Before=panelica-backend.service panelica-external-api.service panelica-bandwidth.service panelica-bandwidth-limiter.service panelica-cron-scheduler.service panelica-ftp-quota.service panelica-pgadmin4.service
+# ALSO before every service that LOADS a TLS key file. The build deletes all
+# five self-signed pairs (they would otherwise be identical in every Droplet —
+# the DigitalOcean rejection of image 258486527, 16 Dec 2026), so this unit is
+# what mints them. nginx would refuse to start without its certificate and
+# Dovecot/Postfix would start without TLS, so they must wait for us.
+Before=panelica-nginx-panel.service panelica-nginx-customer.service panelica-postfix.service panelica-dovecot.service
 # Once the marker exists the rotation is done — systemd skips the unit
 # entirely on every subsequent boot (the script also re-checks the marker).
 ConditionPathExists=!/opt/panelica/var/.firstboot-completed

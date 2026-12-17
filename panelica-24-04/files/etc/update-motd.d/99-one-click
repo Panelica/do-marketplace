@@ -5,6 +5,38 @@
 
 myip=$(hostname -I | awk '{print $1}')
 export TERM=xterm-256color
+
+# SETUP CLAIM TOKEN — the Setup Wizard is reachable on a PUBLIC 8443 while it is
+# still pending, so panelica-firstboot.service writes a one-time token per
+# Droplet and the backend refuses any wizard step that does not present it
+# (DigitalOcean review of image 258486527, 16 Dec 2026). Printing the claim URL
+# here is how the operator — the only person who can read this banner, because
+# reading it needs SSH — receives that token. Once setup completes the file is
+# deleted and the plain panel URL is printed instead.
+claim=""
+if [ -r /opt/panelica/var/.setup-claim-token ]; then
+    claim=$(cat /opt/panelica/var/.setup-claim-token 2>/dev/null)
+fi
+if [ -n "${claim}" ]; then
+    panel_url="https://${myip}:8443/setup?claim=${claim}"
+    first_login="  SETUP LINK (one time, do not share)
+    ${panel_url}
+
+  FIRST LOGIN
+    1. Open the setup link above in your browser. It carries this Droplet's
+       one-time claim token; without it the Setup Wizard refuses to run, so
+       nobody else can claim your server.
+    2. Accept the self-signed certificate (a real Let's Encrypt certificate
+       is issued automatically when you add your first domain).
+    3. Complete the Setup Wizard to set your admin password and start your
+       free trial. The claim token is then used up and this link stops working."
+else
+    panel_url="https://${myip}:8443"
+    first_login="  FIRST LOGIN
+    1. Open the Panel UI above in your browser.
+    2. Sign in with the administrator account you created in the Setup Wizard."
+fi
+
 cat <<EOF
 ********************************************************************************
 
@@ -14,12 +46,14 @@ cat <<EOF
   Docs        https://panelica.com/docs
   Support     https://forum.panelica.com
 
-  FIRST LOGIN
-    1. Open the Panel UI above in your browser.
-    2. Accept the self-signed certificate (a real Let's Encrypt certificate
-       is issued automatically when you add your first domain).
-    3. Complete the Setup Wizard to set your admin password and start your
-       free trial.
+${first_login}
+
+  OPEN PORTS, on purpose
+    8443  panel UI
+    8444  recovery console (root password; diagnostics when 8443 is down)
+    3002  external API (HMAC-signed; used by server-to-server migrations)
+    80/443, 25/465/587, 110/143/993/995, 21, 53  the hosting services
+    Close 8444 and 3002 in your cloud firewall if you do not use them.
 
   Panelica manages its own firewall (nftables + Fail2ban) and isolates every
   customer with Cgroups v2, namespaces, chroot and per-user PHP-FPM.
