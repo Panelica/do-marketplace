@@ -29,7 +29,12 @@ for f in \
     "${INSTALL_DIR}/etc/ssl/mail.key"             "${INSTALL_DIR}/etc/ssl/mail.crt" \
     "${INSTALL_DIR}/etc/ssl/default/default.key"  "${INSTALL_DIR}/etc/ssl/default/default.crt" \
     "${INSTALL_DIR}/etc/ssl/panelica.key"         "${INSTALL_DIR}/etc/ssl/panelica.crt" \
+    "${INSTALL_DIR}/etc/panel-nginx/ssl/panel.key" "${INSTALL_DIR}/etc/panel-nginx/ssl/panel.crt" \
     ; do
+    # The panel-nginx/ssl pair is the pre-2026 path: build-release.sh excludes
+    # it from the tarball and install.sh does not create it, so it is normally
+    # absent. It is named anyway because if it ever reappeared, the find at the
+    # end of this script would fail the build with no obvious cause.
     [ -e "$f" ] && rm -f "$f" && echo "  removed $f"
 done
 
@@ -58,14 +63,43 @@ rm -f /etc/ssh/ssh_host_* 2>/dev/null && echo "  removed /etc/ssh/ssh_host_*"
 # one before the wizard can be reached.
 rm -f "${INSTALL_DIR}/var/.setup-claim-token" 2>/dev/null
 
+# BIND's control-channel secret. install.sh generates it per install
+# (rndc-confgen, "per-install unique secret"), so an image built from an
+# install carries one shared by every Droplet cloned from it — the same defect
+# as a baked TLS key, and it authenticates `rndc` against the local named.
+#
+# rndc.conf MUST go with it: rndc-confgen writes the SAME secret into both
+# files, and rndc.conf is where it sits in plain text. Deleting only rndc.key
+# would leave the secret in the image and, worse, leave the two out of sync so
+# every `rndc reload` fails and each new domain costs a full BIND restart.
+# Regenerated together by regenerate-secrets.sh section 0.6.
+for f in "${INSTALL_DIR}/etc/bind/rndc.key" "${INSTALL_DIR}/etc/bind/rndc.conf"; do
+    [ -e "$f" ] && rm -f "$f" && echo "  removed $f"
+done
+
+# The ACME account key, if the build ever registered one. Sharing it would mean
+# every Droplet issuing certificates as the same Let's Encrypt account: one
+# shared rate limit, and whoever holds the key can revoke the certificates of
+# every other Droplet. The panel registers a fresh account on first use
+# (acme_service.go: the account is created "registering it once" when absent),
+# so deleting it costs nothing. Usually absent -- a build Droplet has no
+# domains -- which is why this is an assertion rather than a step.
+for f in "${INSTALL_DIR}/var/acme/account.key" "${INSTALL_DIR}/var/acme/account.json"; do
+    [ -e "$f" ] && rm -f "$f" && echo "  removed $f"
+done
+
 # --- 2. Build-time leftovers ------------------------------------------------
 # "/root/.wget-hsts, ~300MB of apt cache and build logs are in the image."
 rm -f /root/.wget-hsts /root/.lesshst /root/.viminfo 2>/dev/null
 
-# autoclean (900-cleanup.sh) only drops archives that can no longer be
-# downloaded; clean drops the lot. That is the ~300 MB.
-apt-get -y clean 2>/dev/null || true
-rm -rf /var/lib/apt/lists/* 2>/dev/null || true
+# The apt cache is NOT cleaned here, and that is deliberate. Two scripts run
+# after this one and both refill it: 900-cleanup.sh does `apt-get update` +
+# `upgrade` (its `autoclean` only drops archives that can no longer be
+# downloaded, so everything it just fetched stays), and 999-img-check.sh runs
+# its own `apt-get update` to count pending security updates. Cleaning here
+# simply forced both to re-download, and the ~300 MB the reviewer saw was back
+# before the snapshot was taken. It is done in zz-final-cleanup.sh instead,
+# which is the last provisioner.
 
 # Our own install and runtime logs: the operator's Droplet should start with an
 # empty history, not the build machine's.
@@ -115,8 +149,13 @@ done
 # --- 5. Prove the image carries no private key ------------------------------
 # A grep is cheap and this is the finding that cost us the submission, so the
 # build fails loudly rather than shipping another image with keys in it.
+# privkey.pem is in the list because it is what an ACME client writes and it
+# matches neither *.key nor *-key.pem. A tenant's own chroot is excluded: a key
+# a customer put in their own home is their business, and on a build Droplet
+# there are no accounts at all, so it can only be a false positive here.
 LEFT=$(find /opt/panelica /etc/ssl/private /root /home -type f \
-        \( -name '*.key' -o -name '*-key.pem' -o -name 'private_key.pem' \) 2>/dev/null \
+        \( -name '*.key' -o -name '*-key.pem' -o -name 'private_key.pem' \
+           -o -name 'privkey.pem' \) 2>/dev/null \
         | grep -v '/opt/panelica/var/chroot/' || true)
 if [ -n "$LEFT" ]; then
     echo "[panelica-cleanup] FAIL — private key material still in the image:"

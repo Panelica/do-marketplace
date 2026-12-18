@@ -16,6 +16,13 @@ Before=panelica-backend.service panelica-external-api.service panelica-bandwidth
 # what mints them. nginx would refuse to start without its certificate and
 # Dovecot/Postfix would start without TLS, so they must wait for us.
 Before=panelica-nginx-panel.service panelica-nginx-customer.service panelica-postfix.service panelica-dovecot.service
+# ALSO before BIND: the build deletes etc/bind/rndc.{key,conf} (install.sh makes
+# them per install, so an image would share one control secret across every
+# Droplet) and section 0.6 is what recreates them. named reads rndc.key at
+# start, so it has to wait -- otherwise the control channel is dead until the
+# next restart and every new domain costs a full BIND restart instead of a
+# reload.
+Before=panelica-bind.service
 # Once the marker exists the rotation is done — systemd skips the unit
 # entirely on every subsequent boot (the script also re-checks the marker).
 ConditionPathExists=!/opt/panelica/var/.firstboot-completed

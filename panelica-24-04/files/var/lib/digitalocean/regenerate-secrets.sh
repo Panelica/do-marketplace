@@ -152,6 +152,77 @@ fi
 # loads it (grepped — no postfix, dovecot, nginx or Go reference), so it was
 # dead key material. install.sh stopped creating it on 17 Dec 2026.
 
+# --- 0.6 BIND control-channel secret --------------------------------------
+# The build deletes etc/bind/rndc.{key,conf} for the same reason it deletes the
+# TLS pairs: install.sh generates them per install, so an image built from an
+# install would hand every Droplet the same secret for authenticating against
+# its own named.
+#
+# Both files are rewritten here, from one rndc-confgen run, because the secret
+# has to MATCH in both: named reads rndc.key, the rndc client reads rndc.conf.
+# Out of sync, every `rndc reload <zone>` answers "connection closed" and
+# pn-service falls back to restarting BIND for each new domain — one to two
+# seconds of DNS downtime per domain added, silently, forever.
+#
+# This runs before panelica-bind.service (see the unit's Before= line) so named
+# finds its key on the Droplet's first boot rather than after a restart.
+# Idempotent: an existing key is left alone.
+RNDC_KEY="${INSTALL_DIR}/etc/bind/rndc.key"
+RNDC_CONF="${INSTALL_DIR}/etc/bind/rndc.conf"
+RNDC_CONFGEN="${INSTALL_DIR}/services/bind/sbin/rndc-confgen"
+if [ -s "$RNDC_KEY" ] && grep -q '^key' "$RNDC_KEY" 2>/dev/null; then
+    echo "SKIP  rndc.key already present"
+elif [ -x "$RNDC_CONFGEN" ]; then
+    mkdir -p "$(dirname "$RNDC_KEY")"
+    "$RNDC_CONFGEN" -a -A hmac-sha256 -k rndc-key -c "$RNDC_KEY" >/dev/null 2>&1
+    if [ -s "$RNDC_KEY" ]; then
+        chown bind:bind "$RNDC_KEY" 2>/dev/null
+        chmod 640 "$RNDC_KEY"
+        RNDC_SECRET=$(grep -oP 'secret\s+"\K[^"]+' "$RNDC_KEY" | head -1)
+        if [ -n "$RNDC_SECRET" ]; then
+            # rndc.conf was deleted with the key, so write it whole rather than
+            # sed-ing a file that is not there.
+            # Same structure as the file install.sh ships, block for block:
+            # options{} + server localhost{} + key{}. named.conf's controls{}
+            # block names the key "rndc-key" on 127.0.0.1:953, so the name, the
+            # algorithm and the port all have to match it exactly.
+            cat > "$RNDC_CONF" <<RNDCCONF
+# rndc configuration for BIND
+# This file is used by rndc to connect to named
+
+options {
+	default-key "rndc-key";
+	default-server 127.0.0.1;
+	default-port 953;
+};
+
+server localhost {
+	key "rndc-key";
+};
+
+key "rndc-key" {
+	algorithm hmac-sha256;
+	secret "${RNDC_SECRET}";
+};
+RNDCCONF
+            # 0640, not the 0755 install.sh leaves behind: this file holds the
+            # secret in plain text, and a world-readable copy hands every local
+            # account the ability to drive named over 127.0.0.1:953. rndc is
+            # only ever run by root here, which reads it regardless of mode.
+            chmod 640 "$RNDC_CONF"
+            chown bind:bind "$RNDC_CONF" 2>/dev/null
+            echo "OK    rndc.key generated and rndc.conf written with the matching secret"
+        else
+            echo "ERROR rndc.key has no secret — rndc reload will restart BIND instead"
+        fi
+        RNDC_SECRET=""
+    else
+        echo "ERROR rndc-confgen produced no key — rndc reload will restart BIND instead"
+    fi
+else
+    echo "SKIP  rndc-confgen not present (no BIND in this image)"
+fi
+
 # Wait until the MySQL socket actually exists (After= only orders unit start,
 # not readiness).
 for i in $(seq 1 30); do
