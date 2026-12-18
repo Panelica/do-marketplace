@@ -47,15 +47,23 @@ Found 18 Dec 2026 while preparing this submission. All four had been live.
   surface, and claiming software the image does not carry is what the review
   catches.
 
-## One contradiction still open — the free tier
+## The free tier: three domains (settled 18 December 2026)
 
-The listing says the free Starter tier hosts **one** domain, in two places
-(the price block and the description). `GETTING_STARTED.md` says **three**.
-`projeler/docs/DO_MARKETPLACE_SUBMISSION.md` says both: "3 domains, no time
-limit" on one line, "hosts one domain" on another.
+The listing said **one** domain in two places and `GETTING_STARTED.md` said
+**three**; our own `DO_MARKETPLACE_SUBMISSION.md` said both, on different lines.
+Nothing in this repository or in the panel settles it, because the limit comes
+from the licence Central issues and the panel only enforces what the licence
+says — so it was put to the operator rather than guessed at.
 
-Nothing in this repository or in the panel's own source settles it: the limit
-comes from the licence Central issues, and the panel only enforces what the
-licence says. Neither text was changed, because guessing at a commercial fact in
-a public listing is worse than the inconsistency. **Settle it against Central's
-plan record, then fix all four places together.**
+The answer is **three**. All four places now say three:
+
+| Where | Was | Now |
+|---|---|---|
+| `preview/listing-preview.html` price block | "Starter — 1 domain, forever" | 3 domains |
+| `preview/listing-preview.html` description | "hosts one domain" | hosts three domains |
+| `projeler/docs/DO_MARKETPLACE_SUBMISSION.md` | "hosts one domain" | hosts three domains |
+| `GETTING_STARTED.md` | three (already correct) | unchanged |
+
+If the plan ever changes, these four are the places to change together. The
+number is not derivable from this repository, so it cannot be verified by a
+script — which is exactly why it drifted into saying two different things.
