@@ -74,6 +74,48 @@ echo "[panelica-build] retiring the install-time panel password..."
   rm -f /tmp/_rootpw_out
 )
 
+# --- Assert the two things that would make the snapshot a brick -------------
+# Everything above depends on two facts that nothing here can see going wrong,
+# and either one failing produces an image that looks fine and cannot be used.
+#
+#   1. The Setup Wizard must still be PENDING. Retiring the panel password is
+#      only safe because the wizard is where the operator makes their own
+#      account; if install.sh ever completed setup, the snapshot would ship with
+#      no usable login AND no wizard. install.sh calls /setup/status and
+#      /setup/root-password and nothing that completes setup, so this is an
+#      assertion rather than a step -- but it is the assertion that separates a
+#      working image from an unusable one.
+#
+#   2. panelica-firstboot.service must be ENABLED. It is what mints the TLS
+#      keys that pre-snapshot-cleanup.sh deletes, the claim token, the BIND
+#      control secret and the rotated passwords. Disabled, the Droplet boots
+#      with no certificates: nginx does not start and the panel is unreachable.
+#
+# The response shape is {"data":{"setup_completed":false,...}} (measured
+# 18 Dec 2026 against a live panel).
+echo "[panelica-build] verifying the snapshot is usable..."
+SETUP_JSON=$(curl -sk -m 30 https://127.0.0.1:3001/api/v1/setup/status 2>/dev/null || true)
+case "$SETUP_JSON" in
+    *'"setup_completed":false'*)
+        echo "  OK   Setup Wizard still pending — the operator creates their own account" ;;
+    *'"setup_completed":true'*)
+        echo "  FAIL the Setup Wizard is already COMPLETE. The panel password was just"
+        echo "       retired, so this snapshot would have no way in at all. Do not submit."
+        exit 1 ;;
+    *)
+        echo "  FAIL could not read the setup state (backend down?): $(printf '%.200s' "${SETUP_JSON:-<empty>}")"
+        exit 1 ;;
+esac
+
+if systemctl is-enabled panelica-firstboot.service >/dev/null 2>&1; then
+    echo "  OK   panelica-firstboot.service enabled — per-Droplet secrets will be minted"
+else
+    echo "  FAIL panelica-firstboot.service is NOT enabled. The build deletes every"
+    echo "       TLS key, so a Droplet from this snapshot would boot without"
+    echo "       certificates and nginx would not start. Do not submit."
+    exit 1
+fi
+
 # The staged /var/lib/digitalocean copies are no longer needed in the snapshot.
 rm -f /var/lib/digitalocean/regenerate-secrets.sh /var/lib/digitalocean/panelica-firstboot.service
 
