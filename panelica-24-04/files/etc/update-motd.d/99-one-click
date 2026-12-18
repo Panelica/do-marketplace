@@ -19,18 +19,42 @@ if [ -r /opt/panelica/var/.setup-claim-token ]; then
 fi
 if [ -n "${claim}" ]; then
     panel_url="https://${myip}:8443/setup?claim=${claim}"
-    first_login="  SETUP LINK (one time, do not share)
-    ${panel_url}
+    # Printed as its own framed block, above everything else, with the key on a
+    # line of its own. It used to appear only inside the setup URL: an operator
+    # who opened https://<ip>:8443 by hand — the obvious thing to do, and what
+    # the "Panel UI" line below invites — met a wizard that refused every step
+    # with no idea why, and the key was sitting in a banner they had scrolled
+    # past. The key is the single thing standing between this Droplet and
+    # whoever else port-scans 8443, so it leads.
+    #
+    # The wizard takes the key from the URL only (SetupWizard.tsx readSetupClaim
+    # reads ?claim= and keeps it in sessionStorage) — there is NO field to paste
+    # it into, checked 18 Dec 2026. So this block tells the operator to use the
+    # link itself rather than promising something the UI cannot do.
+    claim_banner="
+  ==============================================================================
+   SETUP KEY  (one time — needed to finish setup, do not share)
 
-  FIRST LOGIN
-    1. Open the setup link above in your browser. It carries this Droplet's
-       one-time claim token; without it the Setup Wizard refuses to run, so
-       nobody else can claim your server.
+     ${claim}
+
+   Use this exact link — the Setup Wizard reads the key from it. Opening
+   https://${myip}:8443 without it leaves the wizard refusing every step:
+     ${panel_url}
+  ==============================================================================
+"
+    first_login="  FIRST LOGIN
+    1. Open the SETUP KEY link above — not the plain Panel UI address. The
+       wizard reads the key from that link (there is no field to type it
+       into); without it every step is refused, which is what stops anyone
+       else from claiming your server.
     2. Accept the self-signed certificate (a real Let's Encrypt certificate
        is issued automatically when you add your first domain).
     3. Complete the Setup Wizard to set your admin password and start your
-       free trial. The claim token is then used up and this link stops working."
+       free trial. The key is then used up and this link stops working.
+    If you lose this banner, the key is in /opt/panelica/var/.setup-claim-token
+    until setup completes."
 else
+    claim_banner=""
     panel_url="https://${myip}:8443"
     first_login="  FIRST LOGIN
     1. Open the Panel UI above in your browser.
@@ -41,7 +65,7 @@ cat <<EOF
 ********************************************************************************
 
   Welcome to the Panelica Hosting Panel 1-Click Droplet.
-
+${claim_banner}
   Panel UI    https://${myip}:8443
   Docs        https://panelica.com/docs
   Support     https://forum.panelica.com
